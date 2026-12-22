@@ -1,0 +1,57 @@
+name: FINANCE_SEMANTIC_VIEW
+description: Amaysim financial performance - revenue and expenses by business unit
+tables:
+  - name: EXPENSES
+    description: Monthly expenses by business unit and category
+    base_table:
+      database: &{VAR_DATABASE_NAME}
+      schema: &{VAR_SOURCE_SCHEMA_NAME}
+      table: MONTHLY_EXPENSES
+    dimensions:
+      - name: BUSINESS_UNIT
+        expr: BUSINESS_UNIT
+        data_type: VARCHAR(16777216)
+      - name: EXPENSE_CATEGORY
+        expr: EXPENSE_CATEGORY
+        data_type: VARCHAR(16777216)
+    time_dimensions:
+      - name: REPORT_MONTH
+        expr: REPORT_MONTH
+        data_type: DATE
+    metrics:
+      - name: TOTAL_EXPENSES
+        expr: SUM(AMOUNT_AUD)
+  - name: REVENUE
+    description: Monthly revenue by business unit
+    base_table:
+      database: &{VAR_DATABASE_NAME}
+      schema: &{VAR_SOURCE_SCHEMA_NAME}
+      table: MONTHLY_REVENUE
+    primary_key:
+      columns:
+        - REPORT_MONTH
+        - BUSINESS_UNIT
+    dimensions:
+      - name: BUSINESS_UNIT
+        expr: BUSINESS_UNIT
+        data_type: VARCHAR(16777216)
+    time_dimensions:
+      - name: REPORT_MONTH
+        expr: REPORT_MONTH
+        data_type: DATE
+    metrics:
+      - name: TOTAL_REVENUE
+        description: Total revenue in AUD
+        expr: SUM(REVENUE_AUD)
+      - name: TOTAL_SUBSCRIBERS
+        expr: SUM(SUBSCRIBER_COUNT)
+relationships:
+  - name: EXPENSES_TO_REVENUE
+    left_table: EXPENSES
+    right_table: REVENUE
+    relationship_columns:
+      - left_column: REPORT_MONTH
+        right_column: REPORT_MONTH
+      - left_column: BUSINESS_UNIT
+        right_column: BUSINESS_UNIT
+    relationship_type: many_to_one

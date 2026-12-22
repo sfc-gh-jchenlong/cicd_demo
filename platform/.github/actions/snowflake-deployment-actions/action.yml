@@ -1,0 +1,205 @@
+name: snowflake-deployment-actions
+description: >-
+  The whole Snowflake agent deployment in one step, for one env (from
+  target_branch: dev | test | uat | prod):
+    resolve eval -> pre-validate -> deploy STG (reset) -> eval gate | record skip
+    -> promote (backup target -> deploy target -> tag version; restore the
+       backup if any of that fails)
+  Approval is the calling job's `environment:` (reviewers on uat / prod).
+  Promotion only happens for merged PRs, pushes and manual runs; an open PR
+  stops after the eval gate (merge check).
+inputs:
+  database_type:
+    description: Only 'snowflake' is supported
+    default: snowflake
+  snowflake_config:
+    description: Tenant config, relative to the tenant repo root
+    default: .github/config/snowflake_config.yaml
+  snowflake_account:
+    required: true
+  snowflake_user:
+    required: true
+  snowflake_password:
+    description: Password auth (set this or snowflake_private_key)
+    default: ""
+  snowflake_private_key:
+    description: Key-pair auth, PEM (set this or snowflake_password)
+    default: ""
+  snowflake_private_key_passphrase:
+    default: ""
+  snowflake_role:
+    default: ""
+  snowflake_warehouse:
+    description: Session default warehouse; deployments use the env's warehouse from snowflake_config
+    default: ""
+  target_branch:
+    description: dev | test | uat | prod (the environment to deploy)
+    required: true
+  run_eval:
+    description: uat/prod only - default | true | false (dev/test always run the eval)
+    default: default
+  skip_label:
+    description: uat/prod only - PR label that requests an eval skip
+    default: skip-eval
+  pip_index_url:
+    description: Python package index (e.g. the Artifactory PyPI remote); empty = pypi.org
+    default: ""
+  TOKEN:
+    description: Token for the PR label lookup and PR comment
+    default: ${{ github.token }}
+  GITHUB_EVENT_NAME:
+    default: ${{ github.event_name }}
+  GITHUB_EVENT_PULL_REQUEST_NUMBER:
+    default: ${{ github.event.pull_request.number }}
+  GITHUB_REPOSITORY:
+    default: ${{ github.repository }}
+outputs:
+  env:
+    value: ${{ steps.ctx.outputs.env }}
+  run_eval:
+    value: ${{ steps.resolve.outputs.run_eval }}
+  promoted:
+    value: ${{ steps.promote.outcome == 'success' }}
+runs:
+  using: composite
+  steps:
+    - name: Context
+      id: ctx
+      shell: bash
+      env:
+        IN_DB_TYPE: ${{ inputs.database_type }}
+        IN_TARGET: ${{ inputs.target_branch }}
+        IN_EVENT: ${{ inputs.GITHUB_EVENT_NAME }}
+        PR_MERGED: ${{ github.event.pull_request.merged }}
+      run: |
+        [[ "$IN_DB_TYPE" == "snowflake" ]] || { echo "::error::database_type '$IN_DB_TYPE' is not supported"; exit 1; }
+        case "$IN_TARGET" in
+          dev|test|uat|prod) ;;
+          *) echo "::error::target_branch '$IN_TARGET' is not dev, test, uat or prod"; exit 1 ;;
+        esac
+        # An open PR only proves the build; merged PRs, pushes and manual runs promote
+        promote=true
+        [[ "$IN_EVENT" == "pull_request" && "$PR_MERGED" != "true" ]] && promote=false
+        { echo "env=$IN_TARGET"; echo "promote=$promote"; } >> "$GITHUB_OUTPUT"
+        echo "Snowflake deployment: env=$IN_TARGET event=$IN_EVENT promote=$promote" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Setup runner
+      shell: bash
+      env:
+        PIP_INDEX_URL: ${{ inputs.pip_index_url }}
+        SNOWFLAKE_ACCOUNT: ${{ inputs.snowflake_account }}
+        SNOWFLAKE_USER: ${{ inputs.snowflake_user }}
+        SNOWFLAKE_PASSWORD: ${{ inputs.snowflake_password }}
+        SNOWFLAKE_PRIVATE_KEY: ${{ inputs.snowflake_private_key }}
+        SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ inputs.snowflake_private_key_passphrase }}
+        SNOWFLAKE_ROLE: ${{ inputs.snowflake_role }}
+        SNOWFLAKE_WAREHOUSE: ${{ inputs.snowflake_warehouse }}
+      run: bash "${{ github.action_path }}/../../scripts/setup_runner.sh"
+
+    # uat/prod: dispatch input > skip label on the promoting PR > run_eval_default
+    - name: Find skip label on the promoting PR
+      id: label
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ inputs.TOKEN }}
+        script: |
+          const [owner, repo] = '${{ inputs.GITHUB_REPOSITORY }}'.split('/');
+          const number = Number('${{ inputs.GITHUB_EVENT_PULL_REQUEST_NUMBER }}');
+          let prs = [];
+          try {
+            prs = number
+              ? [(await github.rest.pulls.get({ owner, repo, pull_number: number })).data]
+              : (await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                  owner, repo, commit_sha: context.sha })).data;
+          } catch (e) {
+            core.warning(`PR label lookup failed: ${e.message}`);
+          }
+          const label = '${{ inputs.skip_label }}';
+          const hit = prs.find(pr => (pr.labels || []).some(l => l.name === label));
+          if (hit) core.info(`'${label}' label found on PR #${hit.number}`);
+          core.setOutput('found', hit ? 'true' : 'false');
+
+    - name: Resolve eval
+      id: resolve
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+        DEPLOY_ENV: ${{ steps.ctx.outputs.env }}
+        IN_INPUT: ${{ inputs.run_eval }}
+        IN_LABEL: ${{ steps.label.outputs.found }}
+      run: |
+        args=(resolve --env "$DEPLOY_ENV" --input "${IN_INPUT:-default}")
+        [[ "$IN_LABEL" == "true" ]] && args+=(--skip-label)
+        RUN_EVAL=$(python3 "${{ github.action_path }}/../../scripts/eval_gate.py" "${args[@]}")
+        echo "run_eval=$RUN_EVAL" >> "$GITHUB_OUTPUT"
+        echo "Eval for $DEPLOY_ENV: run_eval=$RUN_EVAL" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Pre-validate
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+      run: python3 "${{ github.action_path }}/../../scripts/validate_agents.py" --env "${{ steps.ctx.outputs.env }}"
+
+    - name: Reset STG + deploy SV, search, skills, agent
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+      run: python3 "${{ github.action_path }}/../../scripts/deploy_all.py" staging --env "${{ steps.ctx.outputs.env }}" --reset
+
+    - name: Evaluate STG agent + gate (failure leaves the target untouched)
+      id: evaluate
+      if: steps.resolve.outputs.run_eval == 'true'
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+      run: python3 "${{ github.action_path }}/../../scripts/eval_gate.py" run --env "${{ steps.ctx.outputs.env }}"
+
+    - name: Record skipped eval (audit row in EVAL_RESULTS)
+      if: steps.resolve.outputs.run_eval == 'false'
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+      run: python3 "${{ github.action_path }}/../../scripts/eval_gate.py" record-skip --env "${{ steps.ctx.outputs.env }}" --reason "eval skipped"
+
+    # The eval summary is published whether the gate passed or failed
+    - name: Job summary
+      if: always()
+      shell: bash
+      run: |
+        f="${{ github.workspace }}/.tmp/eval/summary.md"
+        [[ -f "$f" ]] && cat "$f" >> "$GITHUB_STEP_SUMMARY" || true
+    - name: PR comment
+      if: always() && inputs.GITHUB_EVENT_PULL_REQUEST_NUMBER != ''
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ inputs.TOKEN }}
+        script: |
+          const fs = require('fs');
+          const f = `${process.env.GITHUB_WORKSPACE}/.tmp/eval/summary.md`;
+          if (!fs.existsSync(f)) { core.info('no eval summary to post'); return; }
+          const [owner, repo] = '${{ inputs.GITHUB_REPOSITORY }}'.split('/');
+          await github.rest.issues.createComment({ owner, repo,
+            issue_number: Number('${{ inputs.GITHUB_EVENT_PULL_REQUEST_NUMBER }}'),
+            body: fs.readFileSync(f, 'utf8') });
+    - name: Upload eval result
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: eval-result-${{ steps.ctx.outputs.env }}
+        path: ${{ github.workspace }}/.tmp/eval/
+        if-no-files-found: ignore
+
+    - name: Promote same commit to target (backup, deploy, tag; restore backup on fail)
+      id: promote
+      if: steps.ctx.outputs.promote == 'true'
+      shell: bash
+      env:
+        TENANT_ROOT: ${{ github.workspace }}
+        SNOWFLAKE_CONFIG: ${{ inputs.snowflake_config }}
+        IN_STATUS: ${{ steps.evaluate.outcome == 'success' && 'PASS' || 'SKIPPED' }}
+      run: python3 "${{ github.action_path }}/../../scripts/promote.py" "$IN_STATUS" --env "${{ steps.ctx.outputs.env }}" --check-schema target

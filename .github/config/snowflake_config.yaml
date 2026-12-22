@@ -1,0 +1,68 @@
+# =============================================================================
+# Tenant inputs for the central pipeline (platform/.github/scripts/snowflake_config.py).
+# TEST SETUP for sfc-gh-jchenlong/test_cicd: dev + uat point at throwaway
+# CICDGH_* databases in SFPSCOGS-CJIA_AZURE_DEMO; test / prod are placeholders.
+# Variables (var:) are upper case VAR_* with string values; an environment's
+# var wins over common.var.
+# =============================================================================
+common:
+  _COMMENT: 'Placeholder section for global values'
+  datamodel_project: 'el02508'
+  pre_validation_script: 'deployment/pre_validation.sql'
+  post_validation_script: 'deployment/post_validation.sql'
+  var:
+    VAR_PRODUCT_NAME: 'FINANCE'
+    VAR_AGENT_NAME: 'FINANCE_AGENT'
+
+environments:
+  dev:
+    _COMMENT: 'DEV test environment'
+    database: 'CICDGH_DEV_T0_CONTROL'
+    schema: 'JOB_CONTROL_FINANCE'
+    var:
+      VAR_ENVIRONMENT_NAME: 'CICDGH_DEV'
+      VAR_CONTROL_SCHEMA_NAME: 'JOB_CONTROL_FINANCE'
+      VAR_DATABASE_NAME: 'CICDGH_DEV_T5_PRESENTATION'
+      VAR_SCHEMA_NAME: 'FINANCE_AGENT'
+      VAR_STAGING_SCHEMA_NAME: 'FINANCE_AGENT_STG'
+      VAR_SOURCE_SCHEMA_NAME: 'FINANCE_DATA'
+      VAR_WAREHOUSE_NAME: 'DEMO_WH'
+
+  test:
+    _COMMENT: 'Placeholder (not set up for this test)'
+    database: 'TEST_T0_CONTROL'
+    schema: 'JOB_CONTROL_FINANCE'
+    var:
+      VAR_ENVIRONMENT_NAME: 'TEST'
+      VAR_CONTROL_SCHEMA_NAME: 'JOB_CONTROL_FINANCE'
+      VAR_DATABASE_NAME: 'TEST_T5_PRESENTATION'
+      VAR_SCHEMA_NAME: 'FINANCE_AGENT'
+      VAR_STAGING_SCHEMA_NAME: 'FINANCE_AGENT_STG'
+      VAR_SOURCE_SCHEMA_NAME: 'FINANCE_DATA'
+      VAR_WAREHOUSE_NAME: 'TEST_WH'
+
+  uat:
+    _COMMENT: 'UAT test environment (approval + skip-eval tests)'
+    database: 'CICDGH_UAT_T0_CONTROL'
+    schema: 'JOB_CONTROL_FINANCE'
+    var:
+      VAR_ENVIRONMENT_NAME: 'CICDGH_UAT'
+      VAR_CONTROL_SCHEMA_NAME: 'JOB_CONTROL_FINANCE'
+      VAR_DATABASE_NAME: 'CICDGH_UAT_T5_PRESENTATION'
+      VAR_SCHEMA_NAME: 'FINANCE_AGENT'
+      VAR_STAGING_SCHEMA_NAME: 'FINANCE_AGENT_STG'
+      VAR_SOURCE_SCHEMA_NAME: 'FINANCE_DATA'
+      VAR_WAREHOUSE_NAME: 'DEMO_WH'
+
+  prod:
+    _COMMENT: 'Placeholder (not set up for this test)'
+    database: 'PROD_T0_CONTROL'
+    schema: 'JOB_CONTROL_FINANCE'
+    var:
+      VAR_ENVIRONMENT_NAME: 'PROD'
+      VAR_CONTROL_SCHEMA_NAME: 'JOB_CONTROL_FINANCE'
+      VAR_DATABASE_NAME: 'PROD_T5_PRESENTATION'
+      VAR_SCHEMA_NAME: 'FINANCE_AGENT'
+      VAR_STAGING_SCHEMA_NAME: 'FINANCE_AGENT_STG'
+      VAR_SOURCE_SCHEMA_NAME: 'FINANCE_DATA'
+      VAR_WAREHOUSE_NAME: 'PROD_WH'
