@@ -3,7 +3,7 @@
 -- =============================================================================
 -- Pattern: CREATE IF NOT EXISTS (first deploy) + ALTER LIVE VERSION (every deploy)
 --          + COMMIT (publish to DEFAULT so Cowork picks up changes)
--- Variables: &{VAR_DATABASE_NAME}, &{VAR_SCHEMA_NAME}, &{VAR_WAREHOUSE_NAME}, &{VAR_DEPLOY_TIMESTAMP}
+-- Variables: &{VAR_DATABSE_NAME}, &{VAR_SCHEMA_NAME}, &{VAR_WAREHOUSE_NAME}, &{VAR_DEPLOY_TIMESTAMP}
 -- =============================================================================
 
 -- Step 1: Create agent shell if it does not exist yet
