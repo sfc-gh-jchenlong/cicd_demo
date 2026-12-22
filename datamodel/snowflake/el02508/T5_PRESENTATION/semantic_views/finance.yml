@@ -1,5 +1,5 @@
 name: FINANCE_SEMANTIC_VIEW
-description: Amaysim financial performance - revenue and expenses by business unit
+description: Amaysim financial performance - revenue and expenses by business unit (CI test 1)
 tables:
   - name: EXPENSES
     description: Monthly expenses by business unit and category
