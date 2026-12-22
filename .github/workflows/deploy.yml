@@ -1,0 +1,80 @@
+name: Deploy
+# One pipeline for all four environments; the target branch picks the env.
+# All logic lives in the central action
+#   sfc-gh-jchenlong/cicd_demo/platform/.github/actions/snowflake-deployment-actions (test setup:
+#   platform repo lives in platform/ of this repo)
+# Pinned to the v1 tag.
+#
+#   PR opened / updated on dev, test   deploy to STG + eval gate as the merge check
+#   PR merged into dev, test, uat, prod  STG + eval (skippable in uat/prod) -> promote
+#   workflow_dispatch                    same as merged, on the selected branch
+#
+# GitHub setup (Settings -> Environments): dev, test, uat, prod.
+#   uat, prod: required reviewers = central team (approval gate), deployment
+#   branches limited to uat / prod. Snowflake secrets are environment secrets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [dev, test, uat, prod]
+    paths: [datamodel/**, deployment/**, .github/config/**]
+  workflow_dispatch:
+    inputs:
+      run_eval:
+        description: Run eval gate (uat/prod only; dev/test always run it)
+        type: choice
+        options: [default, 'true', 'false']
+        default: default
+
+# One run per environment at a time: runs share the staging schema
+concurrency: deploy-${{ github.base_ref || github.ref_name }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      target_env: ${{ steps.s.outputs.target_env }}
+    steps:
+      - id: s
+        run: echo "target_env=${{ github.base_ref || github.ref_name }}" >> "$GITHUB_OUTPUT"
+
+  deploy_snowflake:
+    runs-on: ubuntu-latest
+    needs: setup
+    # merged PRs and manual runs deploy; open PRs only into dev/test (merge check)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.pull_request.merged == true ||
+      (github.event.action != 'closed' && contains(fromJSON('["dev","test"]'), needs.setup.outputs.target_env))
+    environment: ${{ needs.setup.outputs.target_env }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Snowflake Deployment
+        uses: sfc-gh-jchenlong/cicd_demo/platform/.github/actions/snowflake-deployment-actions@v1
+        with:
+          database_type:                        'snowflake'
+          snowflake_config:                     '.github/config/snowflake_config.yaml'
+          snowflake_account:                    ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          snowflake_user:                       ${{ secrets.SNOWFLAKE_USER }}
+          snowflake_password:                   ${{ secrets.SNOWFLAKE_PASSWORD }}
+          snowflake_private_key:                ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}   # key-pair wins if both set
+          snowflake_role:                       ${{ secrets.SNOWFLAKE_ROLE }}
+          snowflake_warehouse:                  ${{ secrets.SNOWFLAKE_WAREHOUSE }}
+          target_branch:                        ${{ needs.setup.outputs.target_env }}
+          run_eval:                             ${{ inputs.run_eval || 'default' }}
+          pip_index_url:                        ${{ vars.PIP_INDEX_URL }}
+          TOKEN:                                ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_EVENT_NAME:                    ${{ github.event_name }}
+          GITHUB_EVENT_PULL_REQUEST_NUMBER:     ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY:                    ${{ github.repository }}
